@@ -162,6 +162,18 @@ async function save(list: Photo[]) {
   try {
     const files: File[] = [];
     for (const [i, p] of list.entries()) { say(`Preparing photo ${i + 1} of ${list.length} at full quality…`, true); files.push(await exportPhoto(p)); }
+    // Hosted inside the Claude app/site: the page can't download directly, so it asks the
+    // host to save (in the Claude iOS app this opens the share sheet → “Save Image”).
+    const host = await hostDownloads();
+    if (host) {
+      let saved = 0;
+      for (const f of files) {
+        try { await host.save({ filename: f.name, data: f }); saved++; }
+        catch (e: any) { if (e?.code === 'declined') break; if (e?.code !== 'rate_limited') throw new Error('Saving is not available here.'); }
+      }
+      say(saved ? `Saved ${saved} photo${saved > 1 ? 's' : ''}.` : 'Saving cancelled.');
+      return;
+    }
     // iPhone / iPad: the share sheet offers “Save Image” straight to Photos — no cloud involved.
     if (navigator.canShare?.({ files }) && (isIOS || matchMedia('(pointer: coarse)').matches)) {
       try { await navigator.share({ files }); say('Saved. Choose “Save Image” to put it in Photos.'); return; }
@@ -176,6 +188,15 @@ async function save(list: Photo[]) {
   } catch (e) {
     say((e as Error).message);
   } finally { btns.forEach((b) => (b.disabled = false)); }
+}
+
+/** The Claude host's save capability, when the app runs inside a claude.ai page; else null. */
+let hostPromise: Promise<any> | null = null;
+function hostDownloads(): Promise<any> {
+  const c = (window as any).claude;
+  if (!c?.use || window.parent === window) return Promise.resolve(null);
+  hostPromise ??= Promise.race([c.use('downloads'), new Promise((r) => setTimeout(() => r(null), 3000))]).catch(() => null);
+  return hostPromise;
 }
 
 // ---------- screens ----------
